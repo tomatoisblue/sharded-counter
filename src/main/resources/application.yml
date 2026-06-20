@@ -1,0 +1,22 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/counter_demo
+    username: postgres
+    password: postgres
+    hikari:
+      maximum-pool-size: 50
+      connection-timeout: 2000
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+
+server:
+  port: 8080
+  tomcat:
+    threads:
+      max: 200
+
+counter:
+  mode: sharded
+  shard-count: 64
