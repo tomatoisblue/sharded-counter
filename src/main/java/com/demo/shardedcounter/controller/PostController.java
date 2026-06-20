@@ -4,10 +4,8 @@ import com.demo.shardedcounter.dto.PostRequest;
 import com.demo.shardedcounter.dto.PostResponse;
 import com.demo.shardedcounter.service.LikeService;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.web.bind.annotation.*;
 
-import java.sql.Statement;
 import java.util.List;
 
 @RestController
@@ -24,16 +22,10 @@ public class PostController {
 
     @PostMapping
     public PostResponse create(@RequestBody PostRequest request) {
-        var keyHolder = new GeneratedKeyHolder();
-        jdbc.update(con -> {
-            var ps = con.prepareStatement(
-                    "INSERT INTO posts (content) VALUES (?)",
-                    Statement.RETURN_GENERATED_KEYS);
-            ps.setString(1, request.getContent());
-            return ps;
-        }, keyHolder);
-
-        long id = keyHolder.getKey().longValue();
+        long id = jdbc.queryForObject(
+                "INSERT INTO posts (content) VALUES (?) RETURNING id",
+                Long.class,
+                request.getContent());
         return buildResponse(id, request.getContent(), null);
     }
 

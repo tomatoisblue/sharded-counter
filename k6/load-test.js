@@ -5,13 +5,15 @@ import exec from 'k6/execution';
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 const POST_ID = __ENV.POST_ID || '1';
 const HOLD_MS = __ENV.HOLD_MS || '20';
+const ITERATIONS = parseInt(__ENV.ITERATIONS) || 10000;
+const VUS = Math.min(200, ITERATIONS);
 
 export const options = {
   scenarios: {
     likes: {
       executor: 'shared-iterations',
-      vus: 200,
-      iterations: 10000,
+      vus: VUS,
+      iterations: ITERATIONS,
       maxDuration: '2m',
     },
   },

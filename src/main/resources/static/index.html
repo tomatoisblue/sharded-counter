@@ -50,6 +50,32 @@ button:active { transform: scale(0.98); }
 
 .empty { text-align: center; color: #475569; padding: 40px; }
 label { font-size: 0.8rem; color: #94a3b8; margin-bottom: 4px; display: block; }
+
+.stress-btn { background: #8b5cf620; color: #8b5cf6; border: 1px solid #8b5cf640; padding: 8px 12px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.8rem; transition: all 0.15s; white-space: nowrap; }
+.stress-btn:hover { background: #8b5cf630; }
+.stress-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.reset-btn { background: transparent; color: #64748b; border: 1px solid #334155; padding: 8px 12px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.8rem; white-space: nowrap; }
+.reset-btn:hover { background: #ef444420; color: #ef4444; border-color: #ef444440; }
+
+.results-card { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 16px; margin-top: 12px; display: none; }
+.results-card.visible { display: block; }
+.result-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.result-item { text-align: center; padding: 8px; background: #1e293b; border-radius: 6px; }
+.result-value { font-size: 1.2rem; font-weight: 700; }
+.result-label { font-size: 0.65rem; color: #64748b; margin-top: 2px; text-transform: uppercase; }
+.result-value.good { color: #22c55e; }
+.result-value.warn { color: #f59e0b; }
+.result-value.bad { color: #ef4444; }
+
+.result-compare { display: flex; gap: 12px; }
+.result-compare > div { flex: 1; background: #1e293b; border-radius: 6px; padding: 10px; text-align: center; }
+.result-compare .sharded { border: 1px solid #22c55e40; }
+.result-compare .traditional { border: 1px solid #f59e0b40; }
+.result-compare .mode-title { font-size: 0.7rem; font-weight: 600; margin-bottom: 4px; }
+.result-compare .mode-title.s { color: #22c55e; }
+.result-compare .mode-title.t { color: #f59e0b; }
+
+pre { background: #0f172a; padding: 12px; border-radius: 6px; font-size: 0.7rem; overflow-x: auto; max-height: 300px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; color: #94a3b8; line-height: 1.4; }
 </style>
 </head>
 <body>
@@ -70,6 +96,17 @@ label { font-size: 0.8rem; color: #94a3b8; margin-bottom: 4px; display: block; }
         <label>Lock Hold (ms)</label>
         <input type="number" id="holdMs" value="20" min="0" max="500" style="width:100px">
       </div>
+      <div>
+        <label>k6 Iterations</label>
+        <input type="number" id="stressIterations" value="10000" min="100" max="100000" step="100" style="width:120px">
+      </div>
+    </div>
+    <div class="results-card" id="resultsPanel">
+      <div class="result-grid" id="resultGrid"></div>
+      <details style="margin-top:8px">
+        <summary style="cursor:pointer;font-size:0.75rem;color:#64748b">Raw k6 output</summary>
+        <pre id="rawOutput"></pre>
+      </details>
     </div>
   </div>
 
@@ -165,6 +202,8 @@ async function loadPosts() {
       '<div class="post-actions">' +
         '<span class="like-count" id="count-' + p.id + '">' + p.likeCount + ' likes</span>' +
         '<button class="like-btn" onclick="likePost(' + p.id + ')">Like</button>' +
+        '<button class="stress-btn" onclick="runStressTest(' + p.id + ')" id="stress-btn-' + p.id + '">k6 Test</button>' +
+        '<button class="reset-btn" onclick="resetPost(' + p.id + ')">Reset</button>' +
       '</div>' +
     '</div>').join('');
   } catch (e) {
@@ -197,6 +236,118 @@ async function likePost(postId) {
 
 function esc(s) {
   return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+async function resetPost(postId) {
+  try {
+    await fetch(`${API}/api/posts/${postId}/likes/reset`, { method: 'POST' });
+    toast('Post ' + postId + ' reset', 'success');
+    loadPosts();
+  } catch (e) {
+    toast('Reset failed', 'error');
+  }
+}
+
+let stressRunning = false;
+let lastTestMode = '';
+
+async function runStressTest(postId) {
+  if (stressRunning) {
+    toast('Test already running', 'error');
+    return;
+  }
+
+  const holdMs = document.getElementById('holdMs').value || 20;
+  const iterations = document.getElementById('stressIterations').value || 10000;
+
+  stressRunning = true;
+  lastTestMode = currentMode;
+
+  const btn = document.getElementById('stress-btn-' + postId);
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Running...';
+
+  const panel = document.getElementById('resultsPanel');
+  panel.classList.add('visible');
+  document.getElementById('resultGrid').innerHTML = '<div class="result-item">' +
+    '<div class="spinner"></div>' +
+    '<div class="result-label">Running k6...</div>' +
+  '</div>';
+  document.getElementById('rawOutput').textContent = '';
+
+  try {
+    const r = await fetch(`${API}/api/posts/${postId}/stress-test?iterations=${iterations}&holdMs=${holdMs}`, {
+      method: 'POST',
+    });
+    const data = await r.json();
+
+    if (data.error) {
+      document.getElementById('resultGrid').innerHTML = '<div class="result-item">' +
+        '<div class="result-value bad">Error</div>' +
+        '<div class="result-label">' + esc(data.error) + '</div>' +
+      '</div>';
+      toast('Stress test failed: ' + data.error, 'error');
+    } else {
+      showResults(data, postId);
+      toast('Stress test complete!', 'success');
+      loadPosts();
+    }
+    document.getElementById('rawOutput').textContent = data.rawOutput || '';
+  } catch (e) {
+    document.getElementById('resultGrid').innerHTML = '<div class="result-item">' +
+      '<div class="result-value bad">Error</div>' +
+      '<div class="result-label">' + esc(e.message) + '</div>' +
+    '</div>';
+    toast('Stress test failed', 'error');
+  } finally {
+    stressRunning = false;
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
+}
+
+function showResults(data, postId) {
+  const failRate = parseFloat(data.failRate || '0');
+  const rps = data.requestsPerSec || '-';
+  const avgDur = data.avgDuration || '-';
+  const p95 = data.p95Duration || '-';
+  const passRate = data.checksPassRate || '-';
+  const completed = data.completedIterations || data.iterations;
+
+  document.getElementById('resultGrid').innerHTML =
+    '<div class="result-item">' +
+      '<div class="result-value ' + (passRate === '100.00' ? 'good' : 'warn') + '">' + passRate + '%</div>' +
+      '<div class="result-label">Checks Pass</div>' +
+    '</div>' +
+    '<div class="result-item">' +
+      '<div class="result-value ' + (failRate < 1 ? 'good' : failRate < 25 ? 'warn' : 'bad') + '">' + failRate + '%</div>' +
+      '<div class="result-label">Fail Rate</div>' +
+    '</div>' +
+    '<div class="result-item">' +
+      '<div class="result-value">' + rps + '/s</div>' +
+      '<div class="result-label">Throughput</div>' +
+    '</div>' +
+    '<div class="result-item">' +
+      '<div class="result-value">' + avgDur + '</div>' +
+      '<div class="result-label">Avg Duration</div>' +
+    '</div>' +
+    '<div class="result-item">' +
+      '<div class="result-value">' + p95 + '</div>' +
+      '<div class="result-label">P95 Duration</div>' +
+    '</div>' +
+    '<div class="result-item">' +
+      '<div class="result-value">' + completed + '</div>' +
+      '<div class="result-label">Completed / ' + data.iterations + '</div>' +
+    '</div>' +
+    '<div class="result-item">' +
+      '<div class="result-value">' + (data.elapsedMs / 1000).toFixed(1) + 's</div>' +
+      '<div class="result-label">Elapsed</div>' +
+    '</div>' +
+    '<div class="result-item">' +
+      '<div class="result-value ' + (lastTestMode === 'sharded' ? 'good' : 'warn') + '" style="text-transform:uppercase">' + lastTestMode + '</div>' +
+      '<div class="result-label">Mode</div>' +
+    '</div>';
 }
 
 function toast(msg, type) {
