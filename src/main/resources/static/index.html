@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sharded Counter Demo</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: #e2e8f0; min-height: 100vh; }
+.container { max-width: 800px; margin: 0 auto; padding: 20px; }
+h1 { font-size: 1.5rem; margin-bottom: 8px; }
+.subtitle { color: #94a3b8; font-size: 0.85rem; margin-bottom: 24px; }
+
+.card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 20px; margin-bottom: 16px; }
+
+.row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+
+input, textarea, select, button { font-family: inherit; font-size: 0.9rem; padding: 10px 14px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #e2e8f0; outline: none; }
+input:focus, textarea:focus, select:focus { border-color: #6366f1; }
+textarea { width: 100%; resize: vertical; min-height: 80px; }
+button { cursor: pointer; font-weight: 600; border: none; transition: all 0.15s; }
+button:hover { opacity: 0.9; }
+button:active { transform: scale(0.98); }
+.btn-primary { background: #6366f1; color: #fff; }
+.btn-outline { background: transparent; border: 1px solid #475569; color: #e2e8f0; }
+.btn-sm { padding: 6px 12px; font-size: 0.8rem; }
+
+.mode-selector { display: flex; gap: 8px; }
+.mode-btn { padding: 8px 20px; border-radius: 6px; font-weight: 600; cursor: pointer; border: 2px solid #475569; background: transparent; color: #94a3b8; }
+.mode-btn.active.sharded { background: #22c55e20; border-color: #22c55e; color: #22c55e; }
+.mode-btn.active.traditional { background: #f59e0b20; border-color: #f59e0b; color: #f59e0b; }
+
+.post-list { display: flex; flex-direction: column; gap: 12px; }
+.post-item { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 16px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.post-content { flex: 1; }
+.post-body { font-size: 0.95rem; margin-bottom: 6px; word-break: break-word; }
+.post-meta { font-size: 0.75rem; color: #64748b; }
+.post-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+.like-btn { background: #ec489920; color: #ec4899; border: 1px solid #ec489940; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.85rem; transition: all 0.15s; }
+.like-btn:hover { background: #ec489930; }
+.like-count { font-size: 0.9rem; font-weight: 700; color: #ec4899; white-space: nowrap; }
+
+.spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid #475569; border-top-color: #6366f1; border-radius: 50%; animation: spin 0.6s linear infinite; margin-right: 6px; vertical-align: middle; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.toast { position: fixed; top: 20px; right: 20px; padding: 12px 20px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; z-index: 1000; animation: slideIn 0.3s ease; }
+.toast-success { background: #22c55e; color: #000; }
+.toast-error { background: #ef4444; color: #fff; }
+@keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+.empty { text-align: center; color: #475569; padding: 40px; }
+label { font-size: 0.8rem; color: #94a3b8; margin-bottom: 4px; display: block; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Sharded Counter Demo</h1>
+  <p class="subtitle">SNS Post Likes &mdash; Compare traditional vs sharded counter under load</p>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:16px">
+      <div style="flex:1">
+        <label>Current Mode</label>
+        <div class="mode-selector" id="modeSelector">
+          <button class="mode-btn sharded" onclick="setMode('sharded')">Sharded (64 shards)</button>
+          <button class="mode-btn traditional" onclick="setMode('traditional')">Traditional</button>
+        </div>
+      </div>
+      <div>
+        <label>Lock Hold (ms)</label>
+        <input type="number" id="holdMs" value="20" min="0" max="500" style="width:100px">
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <label>Create Post</label>
+    <textarea id="postContent" placeholder="What's on your mind?"></textarea>
+    <div style="margin-top:10px">
+      <button class="btn-primary" onclick="createPost()">Publish</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:12px">
+      <h2 style="font-size:1.1rem;flex:1">Posts</h2>
+      <button class="btn-outline btn-sm" onclick="loadPosts()">Refresh</button>
+    </div>
+    <div class="post-list" id="postList">
+      <div class="empty">No posts yet. Create one above.</div>
+    </div>
+  </div>
+</div>
+
+<div id="toastContainer"></div>
+
+<script>
+const API = '';
+let currentMode = 'sharded';
+
+async function init() {
+  try {
+    const r = await fetch(`${API}/api/config/mode`);
+    const data = await r.json();
+    currentMode = data.mode;
+    updateModeUI();
+    loadPosts();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+function updateModeUI() {
+  document.querySelectorAll('.mode-btn').forEach(b => {
+    b.classList.remove('active');
+    if (b.classList.contains(currentMode)) b.classList.add('active');
+  });
+}
+
+async function setMode(mode) {
+  try {
+    const r = await fetch(`${API}/api/config/mode?mode=${mode}`, { method: 'PUT' });
+    const data = await r.json();
+    currentMode = data.current;
+    updateModeUI();
+    toast('Mode: ' + currentMode, 'success');
+  } catch (e) {
+    toast('Failed to switch mode', 'error');
+  }
+}
+
+async function createPost() {
+  const content = document.getElementById('postContent').value.trim();
+  if (!content) return;
+  try {
+    const r = await fetch(`${API}/api/posts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content })
+    });
+    if (r.ok) {
+      document.getElementById('postContent').value = '';
+      toast('Post published!', 'success');
+      loadPosts();
+    }
+  } catch (e) {
+    toast('Failed to create post', 'error');
+  }
+}
+
+async function loadPosts() {
+  try {
+    const r = await fetch(`${API}/api/posts`);
+    const posts = await r.json();
+    const list = document.getElementById('postList');
+    if (!posts.length) {
+      list.innerHTML = '<div class="empty">No posts yet. Create one above.</div>';
+      return;
+    }
+    list.innerHTML = posts.map(p => '<div class="post-item">' +
+      '<div class="post-content">' +
+        '<div class="post-body">' + esc(p.content) + '</div>' +
+        '<div class="post-meta">ID: ' + p.id + ' &middot; ' + (p.createdAt ? new Date(p.createdAt).toLocaleString() : '') + '</div>' +
+      '</div>' +
+      '<div class="post-actions">' +
+        '<span class="like-count" id="count-' + p.id + '">' + p.likeCount + ' likes</span>' +
+        '<button class="like-btn" onclick="likePost(' + p.id + ')">Like</button>' +
+      '</div>' +
+    '</div>').join('');
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function likePost(postId) {
+  const userId = Date.now();
+  const holdMs = document.getElementById('holdMs').value || 0;
+  const btn = event.target;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>';
+  try {
+    const r = await fetch(`${API}/api/posts/${postId}/like?userId=${userId}&holdMs=${holdMs}`, { method: 'POST' });
+    const data = await r.json();
+    if (data.liked) {
+      toast('Liked!', 'success');
+      loadPosts();
+    } else {
+      toast('Already liked by this user', 'error');
+    }
+  } catch (e) {
+    toast('Like failed - possible timeout', 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Like';
+  }
+}
+
+function esc(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function toast(msg, type) {
+  const el = document.createElement('div');
+  el.className = 'toast toast-' + type;
+  el.textContent = msg;
+  document.getElementById('toastContainer').appendChild(el);
+  setTimeout(function() { el.remove(); }, 2500);
+}
+
+init();
+</script>
+</body>
+</html>
