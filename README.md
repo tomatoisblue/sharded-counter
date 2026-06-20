@@ -25,7 +25,7 @@ Traditional:                    Sharded (64 shards):
 ```
                    k6 Load Test
   Triggered from UI -> runs via Docker socket
-  200 VUs, configurable iterations/holdMs
+  200 VUs (Virtual Users = concurrent connections), configurable iterations/holdMs
                          |
          POST /api/posts/{id}/like
                          |
